@@ -46,6 +46,8 @@ The cause was the design of the tool. It had separate fields for filters, rules 
 
 To keep the second round fair, its questions were [committed](https://github.com/akashsreedhar/Ontology/commits/main) before the agent was changed, tuning used a separate practice set, and the round was run once.
 
+That round tested the agent without its tool for proposing actions. The app includes that tool, and two small fixes to how requests are read came later, so the same questions were run again on the app's exact setup. It scored 33/42. That is a re-check and not a fresh result, because the questions had been seen by then.
+
 This is still a small test: one 4B model, one run per question, and questions written alongside the ontology rather than by someone independent. Every answer from both rounds is in [`evaluation/results`](evaluation/results).
 
 ## Guardrails
