@@ -1,5 +1,7 @@
 """Runs the real app without a browser, with a scripted model."""
 
+import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -61,3 +63,16 @@ def test_missing_ollama_is_explained(app, monkeypatch):
     app.run()
     app.chat_input[0].set_value("Hello").run()
     assert any("Ollama is not running" in e.value for e in app.error)
+
+
+def test_app_still_answers_after_its_code_is_reloaded(app, monkeypatch, tmp_path):
+    """Streamlit re-imports the modules when a file changes, but keeps cached objects."""
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda _, **options: connect(tmp_path / "ops.db", **options))
+    script(monkeypatch, ("query_business", {"metrics": ["late_orders"]}), "6,534 orders were late.")
+    app.run()
+    for name in [name for name in sys.modules if name.startswith("ontology_agent")]:
+        monkeypatch.delitem(sys.modules, name)
+    app.chat_input[0].set_value("How many were late?").run()
+    assert [e.value for e in app.error] == []
+    assert "6,534 orders were late." in [t.value for t in app.text]

@@ -27,7 +27,9 @@ st.set_page_config(page_title="Ontology Agent", page_icon=":material/hub:", layo
 
 
 @st.cache_resource
-def setup() -> tuple[ontology.Ontology, Engine, ActionGate]:
+def setup(code_version: int) -> tuple[ontology.Ontology, Engine, ActionGate]:
+    """Open everything once. A new code_version rebuilds it, because objects made
+    by old code do not work with modules that Streamlit has since reloaded."""
     if not warehouse.DB_PATH.exists():
         with st.spinner("Downloading the dataset and building the warehouse"):
             warehouse.build()
@@ -190,7 +192,7 @@ def evaluation_page() -> None:
 def main() -> None:
     st.title("Ontology Agent")
     st.caption(f"Answers and acts only through the business model. Local model: {MODEL}. Data: Olist, 2016 to 2018.")
-    onto, engine, gate = setup()
+    onto, engine, gate = setup(id(Engine))
     waiting = len(gate.proposals("pending"))
     names = ["Ask", f"Approvals ({waiting})" if waiting else "Approvals", "Audit log", "Ontology", "Evaluation"]
     ask, approvals, audit, model, evaluation = st.tabs(names)
