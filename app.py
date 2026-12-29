@@ -18,8 +18,8 @@ from ontology_agent.query import Engine
 REPORT = Path(__file__).parent / "evaluation" / "results" / "report.md"
 EXAMPLES = [
     "What percentage of delivered orders arrived late?",
-    "Which 5 sellers have the most late orders?",
-    "Compare the average review score of orders shipped to SP and RJ",
+    "Which product category brings in the most revenue?",
+    "What is the average review score for orders that were delivered late?",
     "How many sellers are at risk?",
 ]
 
