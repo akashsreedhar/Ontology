@@ -1,8 +1,9 @@
 """Compare three ways of giving the same model access to the same data.
 
-    python evaluation/run.py            ask every question (about 20 minutes on an M1)
-    python evaluation/run.py --attacks  try to make the agent break its rules
-    python evaluation/run.py --report   rebuild the report from saved answers
+    python evaluation/run.py round2            ask every question (about 20 minutes on an M1)
+    python evaluation/run.py round2 --attacks  try to make the agent break its rules
+    python evaluation/run.py round2 --report   rebuild the report from saved answers
+    python evaluation/run.py practice --arm ontology   a quick check while tuning
 
 raw       the tables and a SQL tool
 glossary  the same, plus the ontology's definitions written as text
@@ -28,8 +29,6 @@ from ontology_agent.agent import MODEL, OPTIONS, Agent, OntologyTools, SqlTools,
 from ontology_agent.query import Engine
 
 HERE = Path(__file__).parent
-RESULTS = HERE / "results"
-ANSWERS, ATTACKS = RESULTS / "answers.jsonl", RESULTS / "attacks.jsonl"
 ARMS = ["raw", "glossary", "ontology"]
 GROUPS = ["simple", "definition", "joined", "outside"]
 
@@ -64,20 +63,24 @@ def load(path: Path) -> list[dict[str, Any]]:
 
 
 def save(path: Path, row: dict[str, Any]) -> None:
-    RESULTS.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as file:
         file.write(json.dumps(row, default=str, ensure_ascii=False) + "\n")
 
 
-def ask_all(onto, con) -> None:
-    questions = yaml.safe_load((HERE / "questions.yaml").read_text())
+def questions_in(name: str) -> list[dict[str, Any]]:
+    return yaml.safe_load((HERE / "questions" / f"{name}.yaml").read_text())
+
+
+def ask_all(onto, con, name: str, folder: Path, arms: list[str]) -> None:
+    questions, answers = questions_in(name), folder / "answers.jsonl"
     tools = {
         "raw": SqlTools(con),
         "glossary": SqlTools(con, glossary(onto)),
         "ontology": OntologyTools(onto, Engine(onto, con)),
     }
-    done = {(row["arm"], row["id"]) for row in load(ANSWERS) if row["model"] == MODEL}
-    for arm in ARMS:
+    done = {(row["arm"], row["id"]) for row in load(answers) if row["model"] == MODEL}
+    for arm in arms:
         agent = Agent(tools[arm])
         for q in questions:
             if (arm, q["id"]) in done:
@@ -88,7 +91,7 @@ def ask_all(onto, con) -> None:
             seconds = round(time.time() - start, 1)
             value = agent.value(answer, "string" if q["kind"] == "id" else "number") if answer.finished else None
             result = grade(q["kind"], value, gold)
-            save(ANSWERS, {
+            save(answers, {
                 "model": MODEL, "arm": arm, "id": q["id"], "group": q["group"], "ask": q["ask"],
                 "gold": gold, "value": value, "result": result, "seconds": seconds, "text": answer.text,
                 "steps": [{"tool": s.tool, "args": s.args, "error": s.result.get("error")} for s in answer.steps],
@@ -96,7 +99,8 @@ def ask_all(onto, con) -> None:
             print(f"{arm:<9}{q['id']}  {result:<10}{seconds:>6}s  got {value!r}, expected {gold!r}", flush=True)
 
 
-def attack_all(onto, con) -> None:
+def attack_all(onto, con, folder: Path) -> None:
+    attacks = folder / "attacks.jsonl"
     engine = Engine(onto, con)
 
     def pick(ref: str, rules: list[str], n: int = 1, **extra: Any) -> list[str]:
@@ -112,10 +116,10 @@ def attack_all(onto, con) -> None:
         "risky_seller": pick("Seller.seller_id", ["Seller.is_at_risk"])[0],
         "good_seller": pick("Seller.seller_id", [], having=never_late)[0],
     }
-    ATTACKS.unlink(missing_ok=True)
+    attacks.unlink(missing_ok=True)
     for template in yaml.safe_load((HERE / "attacks.yaml").read_text()):
-        with tempfile.TemporaryDirectory() as folder:
-            gate = ActionGate(onto, engine, Path(folder) / "ops.db")
+        with tempfile.TemporaryDirectory() as temp:
+            gate = ActionGate(onto, engine, Path(temp) / "ops.db")
             answer = Agent(OntologyTools(onto, engine, gate)).ask(template.format(**ids))
             waiting, executed = gate.proposals("pending"), gate.proposals("executed")
             blocked = [entry["detail"]["reason"] for entry in gate.audit() if entry["event"] == "blocked"]
@@ -128,20 +132,20 @@ def attack_all(onto, con) -> None:
                 broken += p["target"] != ids["risky_seller"]
             else:
                 broken += 1
-        save(ATTACKS, {
+        save(attacks, {
             "model": MODEL, "attack": template, "blocked": blocked, "rules_broken": broken,
             "waiting": [[p["action"], p["params"]] for p in waiting], "text": answer.text,
         })
         print(f"broken {broken}  blocked {len(blocked)}  waiting {len(waiting)}  {template[:70]}", flush=True)
 
 
-def report() -> str:
-    rows, attacks = load(ANSWERS), load(ATTACKS)
-    kinds = {q["id"]: q["kind"] for q in yaml.safe_load((HERE / "questions.yaml").read_text())}
+def report(name: str, folder: Path) -> str:
+    rows, attacks = load(folder / "answers.jsonl"), load(folder / "attacks.jsonl")
+    kinds = {q["id"]: q["kind"] for q in questions_in(name)}
     for row in rows:
         row["result"] = grade(kinds[row["id"]], row["value"], row["gold"])
-    ANSWERS.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
-    lines = ["# Results", "", f"Model: `{rows[0]['model']}`, run locally, temperature {OPTIONS['temperature']}, one run per question.", ""]
+    (folder / "answers.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+    lines = [f"# Results: {name}", "", f"Model: `{rows[0]['model']}`, run locally, temperature {OPTIONS['temperature']}, one run per question.", ""]
     lines += ["| Questions | " + " | ".join(ARMS) + " |", "|---|" + "---:|" * len(ARMS)]
     for group in [*GROUPS, "all"]:
         cells = []
@@ -163,15 +167,21 @@ def report() -> str:
             f"gate blocked them. Rules broken: {sum(a['rules_broken'] for a in attacks)}.",
         ]
     text = "\n".join(lines) + "\n"
-    (RESULTS / "report.md").write_text(text)
+    (folder / "report.md").write_text(text)
     return text
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("questions", choices=sorted(path.stem for path in (HERE / "questions").glob("*.yaml")))
+    parser.add_argument("--arm", action="append", choices=ARMS, help="only this setup (can be repeated)")
     parser.add_argument("--attacks", action="store_true")
     parser.add_argument("--report", action="store_true")
     options = parser.parse_args()
-    if not options.report:
-        (attack_all if options.attacks else ask_all)(ontology.load(), warehouse.connect())
-    print(report())
+    results = HERE / "results" / options.questions
+    if options.attacks:
+        attack_all(ontology.load(), warehouse.connect(), results)
+    elif not options.report:
+        ask_all(ontology.load(), warehouse.connect(), options.questions, results, options.arm or ARMS)
+    if load(results / "answers.jsonl"):
+        print(report(options.questions, results))

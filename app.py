@@ -15,7 +15,7 @@ from ontology_agent.actions import ActionGate, Blocked
 from ontology_agent.agent import MODEL, Agent, OntologyTools, Step
 from ontology_agent.query import Engine
 
-REPORT = Path(__file__).parent / "evaluation" / "results" / "report.md"
+REPORT = Path(__file__).parent / "evaluation" / "results" / "round1" / "report.md"
 EXAMPLES = [
     "What percentage of delivered orders arrived late?",
     "Which product category brings in the most revenue?",

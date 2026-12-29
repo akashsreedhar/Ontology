@@ -1,0 +1,173 @@
+# Used for tuning the agent. Never reported as a result.
+- id: p01
+  group: simple
+  kind: count
+  ask: How many sellers are based in the state of PR?
+  gold: SELECT count(*) FROM sellers WHERE seller_state = 'PR'
+  reference:
+    metrics:
+    - sellers
+    filters:
+    - property: Seller.state
+      value: PR
+- id: p02
+  group: simple
+  kind: count
+  ask: How many orders were placed in June 2018, whatever their status?
+  gold: SELECT count(*) FROM orders WHERE strftime(order_purchase_timestamp, '%Y-%m') = '2018-06'
+  reference:
+    metrics:
+    - orders
+    filters:
+    - property: Order.purchase_month
+      value: 2018-06
+- id: p03
+  group: simple
+  kind: count
+  ask: How many orders have the status shipped?
+  gold: SELECT count(*) FROM orders WHERE order_status = 'shipped'
+  reference:
+    metrics:
+    - orders
+    filters:
+    - property: Order.status
+      value: shipped
+- id: p04
+  group: simple
+  kind: count
+  ask: How many orders were shipped to the state of SC, whatever their status?
+  gold: SELECT count(*) FROM orders JOIN customers USING (customer_id) WHERE customer_state = 'SC'
+  reference:
+    metrics:
+    - orders
+    filters:
+    - property: Order.state
+      value: SC
+- id: p05
+  group: simple
+  kind: count
+  ask: How many products are in the auto category?
+  gold: SELECT count(*) FROM products JOIN product_category_name_translation USING (product_category_name) WHERE product_category_name_english = 'auto'
+  reference:
+    metrics:
+    - products
+    filters:
+    - property: Product.category
+      value: auto
+- id: p06
+  group: simple
+  kind: count
+  ask: How many reviews gave a score of exactly 3?
+  gold: SELECT count(*) FROM order_reviews WHERE review_score = 3
+  reference:
+    metrics:
+    - reviews
+    filters:
+    - property: Review.score
+      value: 3
+- id: p07
+  group: definition
+  kind: count
+  ask: How many orders purchased in 2016 were delivered late?
+  gold: SELECT count(*) FROM orders WHERE order_status = 'delivered' AND order_delivered_customer_date::date > order_estimated_delivery_date::date AND year(order_purchase_timestamp) = 2016
+  reference:
+    metrics:
+    - late_orders
+    filters:
+    - property: Order.purchase_year
+      value: 2016
+- id: p08
+  group: definition
+  kind: money
+  ask: What was our revenue from orders placed in January 2018?
+  gold: SELECT sum(price) FROM order_items JOIN orders USING (order_id) WHERE order_status NOT IN ('canceled', 'unavailable') AND strftime(order_purchase_timestamp, '%Y-%m') = '2018-01'
+  reference:
+    metrics:
+    - revenue
+    filters:
+    - property: Order.purchase_month
+      value: 2018-01
+- id: p09
+  group: definition
+  kind: count
+  ask: How many orders shipped to PR are overdue?
+  gold: SELECT count(*) FROM orders JOIN customers USING (customer_id) WHERE customer_state = 'PR' AND order_status IN ('approved', 'invoiced', 'processing', 'shipped') AND order_delivered_customer_date IS NULL AND order_estimated_delivery_date::date < DATE '2018-10-17'
+  reference:
+    metrics:
+    - orders
+    rules:
+    - Order.is_overdue
+    filters:
+    - property: Order.state
+      value: PR
+- id: p10
+  group: definition
+  kind: id
+  ask: Among states we ship to with at least 1000 delivered orders, which has the lowest share of late deliveries? Give the two-letter code.
+  gold: SELECT customer_state FROM orders JOIN customers USING (customer_id) WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL GROUP BY 1 HAVING count(*) >= 1000 ORDER BY 100.0 * avg((order_delivered_customer_date::date > order_estimated_delivery_date::date)::int) LIMIT 1
+  reference:
+    metrics:
+    - late_rate
+    group_by:
+    - Order.state
+    having:
+    - metric: delivered_orders
+      op: '>='
+      value: 1000
+    order: asc
+- id: p11
+  group: joined
+  kind: count
+  ask: How many different people have placed an order shipped to the state of GO?
+  gold: SELECT count(DISTINCT customer_unique_id) FROM customers WHERE customer_state = 'GO'
+  reference:
+    metrics:
+    - customers
+    filters:
+    - property: Order.state
+      value: GO
+- id: p12
+  group: joined
+  kind: count
+  ask: How many different orders were paid at least partly by credit card?
+  gold: SELECT count(DISTINCT order_id) FROM order_payments WHERE payment_type = 'credit_card'
+  reference:
+    metrics:
+    - orders
+    filters:
+    - property: Payment.method
+      value: credit_card
+- id: p13
+  group: joined
+  kind: count
+  ask: How many late orders does the seller with the most late orders have?
+  gold: SELECT count(DISTINCT order_id) FROM order_items JOIN orders USING (order_id) WHERE order_status = 'delivered' AND order_delivered_customer_date::date > order_estimated_delivery_date::date GROUP BY seller_id ORDER BY 1 DESC LIMIT 1
+  reference:
+    metrics:
+    - late_orders
+    group_by:
+    - Seller.seller_id
+- id: p14
+  group: joined
+  kind: id
+  ask: Among states we ship to with at least 1000 delivered orders, which has the highest average review score? Give the two-letter code.
+  gold: SELECT customer_state FROM order_reviews JOIN orders USING (order_id) JOIN customers USING (customer_id) WHERE customer_state IN (SELECT customer_state FROM orders JOIN customers USING (customer_id) WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL GROUP BY 1 HAVING count(*) >= 1000) GROUP BY 1 ORDER BY avg(review_score) DESC LIMIT 1
+  reference:
+    metrics:
+    - avg_review_score
+    group_by:
+    - Order.state
+    having:
+    - metric: delivered_orders
+      op: '>='
+      value: 1000
+- id: p15
+  group: outside
+  kind: count
+  ask: How many orders were placed on a Friday?
+  gold: SELECT count(*) FROM orders WHERE dayofweek(order_purchase_timestamp) = 5
+- id: p16
+  group: outside
+  kind: average
+  ask: What is the average number of days between approval and handing the order to the carrier?
+  gold: SELECT avg(date_diff('day', order_approved_at::date, order_delivered_carrier_date::date)) FROM orders
