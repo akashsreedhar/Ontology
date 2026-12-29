@@ -219,6 +219,10 @@ metrics:
     object: Seller
     agg: count
     description: Number of sellers
+  products:
+    object: Product
+    agg: count
+    description: Number of products
   payment_total:
     object: Payment
     agg: sum
