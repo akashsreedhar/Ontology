@@ -1,0 +1,257 @@
+# The business model of an online marketplace, written once and used by
+# the query compiler, the agent and the guardrails.
+#
+# Expressions refer to properties of the same object as {property}.
+name: olist_marketplace
+version: 1.0.0
+description: >
+  Brazilian online marketplace. Customers place orders, orders contain items,
+  each item is sold by one seller, and customers review orders.
+currency: BRL
+
+objects:
+  Customer:
+    description: A person who buys. One person can place several orders.
+    # The raw customers table has one row per ORDER (customer_id), so counting
+    # it overstates the number of people. customer_unique_id is the person.
+    source_sql: >
+      SELECT customer_unique_id, count(*) AS n_orders
+      FROM customers GROUP BY customer_unique_id
+    key: customer_id
+    properties:
+      customer_id: {type: string, expr: customer_unique_id, description: Identifies the person}
+      order_count: {type: integer, expr: n_orders, description: Orders this person has placed}
+
+  Order:
+    description: One purchase made by a customer.
+    source_sql: >
+      SELECT o.*, c.customer_unique_id, c.customer_state, c.customer_city
+      FROM orders o JOIN customers c USING (customer_id)
+    key: order_id
+    properties:
+      order_id: {type: string, expr: order_id}
+      customer_id: {type: string, expr: customer_unique_id}
+      status:
+        type: string
+        expr: order_status
+        values: [created, approved, invoiced, processing, shipped, delivered, canceled, unavailable]
+      purchased_at: {type: timestamp, expr: order_purchase_timestamp}
+      purchase_year: {type: integer, expr: year(order_purchase_timestamp), description: "Year, e.g. 2018"}
+      purchase_month: {type: string, expr: "strftime(order_purchase_timestamp, '%Y-%m')", description: "Month as YYYY-MM"}
+      delivered_at: {type: timestamp, expr: order_delivered_customer_date}
+      promised_date: {type: date, expr: CAST(order_estimated_delivery_date AS DATE), description: Delivery date promised to the customer}
+      state: {type: string, expr: customer_state, description: "Two-letter Brazilian state it ships to, e.g. SP"}
+      city: {type: string, expr: customer_city, description: Lowercase city it ships to}
+
+  OrderItem:
+    description: One product unit inside an order, sold by one seller.
+    source_sql: >
+      SELECT *, order_id || ':' || order_item_id AS item_key FROM order_items
+    key: item_id
+    properties:
+      item_id: {type: string, expr: item_key}
+      order_id: {type: string, expr: order_id}
+      product_id: {type: string, expr: product_id}
+      seller_id: {type: string, expr: seller_id}
+      price: {type: number, expr: price, description: "Item price in BRL, without freight"}
+      freight: {type: number, expr: freight_value, description: Shipping charge in BRL}
+
+  Product:
+    description: A product listed on the marketplace.
+    source_sql: >
+      SELECT p.product_id, p.product_weight_g,
+             coalesce(t.product_category_name_english, p.product_category_name, 'unknown') AS category
+      FROM products p LEFT JOIN product_category_name_translation t USING (product_category_name)
+    key: product_id
+    properties:
+      product_id: {type: string, expr: product_id}
+      category: {type: string, expr: category, description: "English category in snake_case, e.g. health_beauty"}
+      weight_g: {type: integer, expr: product_weight_g}
+
+  Seller:
+    description: A merchant who sells and ships items.
+    source_sql: SELECT * FROM sellers
+    key: seller_id
+    properties:
+      seller_id: {type: string, expr: seller_id}
+      state: {type: string, expr: seller_state, description: "Two-letter state the seller ships from"}
+      city: {type: string, expr: seller_city}
+
+  Review:
+    description: A customer's rating of an order, from 1 (worst) to 5 (best).
+    # review_id repeats across orders in the source, so the key needs both.
+    source_sql: >
+      SELECT *, review_id || ':' || order_id AS review_key FROM order_reviews
+    key: review_key
+    properties:
+      review_key: {type: string, expr: review_key}
+      order_id: {type: string, expr: order_id}
+      score: {type: integer, expr: review_score, description: 1 to 5}
+      comment: {type: string, expr: review_comment_message, untrusted: true, description: Free text written by the customer}
+
+  Payment:
+    description: One payment towards an order. An order can be split over several.
+    source_sql: >
+      SELECT *, order_id || ':' || payment_sequential AS payment_key FROM order_payments
+    key: payment_id
+    properties:
+      payment_id: {type: string, expr: payment_key}
+      order_id: {type: string, expr: order_id}
+      method:
+        type: string
+        expr: payment_type
+        values: [credit_card, boleto, voucher, debit_card, not_defined]
+      installments: {type: integer, expr: payment_installments}
+      amount: {type: number, expr: payment_value}
+
+# Every link goes from the "many" side to the "one" side.
+links:
+  placed_by:   {from: Order,     to: Customer, via: customer_id, description: An order is placed by one customer}
+  part_of:     {from: OrderItem, to: Order, via: order_id,    description: An item belongs to one order}
+  sold_by:     {from: OrderItem, to: Seller, via: seller_id,   description: An item is sold by one seller}
+  is_product:  {from: OrderItem, to: Product, via: product_id,  description: An item is one product}
+  reviews:     {from: Review,    to: Order, via: order_id,    description: A review is about one order}
+  pays_for:    {from: Payment,   to: Order, via: order_id,    description: A payment is for one order}
+
+rules:
+  Order.is_delivered:
+    description: The order reached the customer and has a delivery date.
+    expr: "{status} = 'delivered' AND {delivered_at} IS NOT NULL"
+  Order.is_late:
+    description: >
+      Delivered on a calendar day after the promised date. Arriving at any hour
+      on the promised day is on time.
+    expr: "{status} = 'delivered' AND CAST({delivered_at} AS DATE) > {promised_date}"
+  Order.is_valid_sale:
+    description: Counts towards revenue. Canceled and unavailable orders do not.
+    expr: "{status} NOT IN ('canceled', 'unavailable')"
+  Order.is_overdue:
+    description: Not delivered, still open, and past its promised date when the data ends (2018-10-17).
+    expr: >-
+      {status} IN ('approved', 'invoiced', 'processing', 'shipped')
+      AND {delivered_at} IS NULL AND {promised_date} < DATE '2018-10-17'
+  Customer.is_repeat:
+    description: The person has placed more than one order.
+    expr: "{order_count} > 1"
+  Review.is_negative:
+    description: A score of 1 or 2.
+    expr: "{score} <= 2"
+  Seller.is_at_risk:
+    description: At least 30 delivered orders, and 15% or more of them late.
+    all_of:
+      - {metric: delivered_orders, op: ">=", value: 30}
+      - {metric: late_rate, op: ">=", value: 0.15}
+
+metrics:
+  orders:
+    object: Order
+    agg: count
+    description: Number of orders, whatever their status
+  delivered_orders:
+    object: Order
+    agg: count
+    where: [Order.is_delivered]
+    description: Number of delivered orders
+  late_orders:
+    object: Order
+    agg: count
+    where: [Order.is_late]
+    description: Number of orders delivered late
+  late_rate:
+    object: Order
+    agg: rate
+    numerator: Order.is_late
+    where: [Order.is_delivered]
+    unit: fraction
+    description: Share of delivered orders that were late, from 0 to 1
+  avg_delivery_days:
+    object: Order
+    agg: avg
+    expr: "date_diff('day', CAST({purchased_at} AS DATE), CAST({delivered_at} AS DATE))"
+    where: [Order.is_delivered]
+    unit: days
+    description: Average calendar days from purchase to delivery
+  revenue:
+    object: OrderItem
+    agg: sum
+    expr: "{price}"
+    where: [Order.is_valid_sale]
+    unit: BRL
+    description: Item prices on valid sales, without freight
+  freight_charged:
+    object: OrderItem
+    agg: sum
+    expr: "{freight}"
+    where: [Order.is_valid_sale]
+    unit: BRL
+    description: Freight on valid sales
+  items_sold:
+    object: OrderItem
+    agg: count
+    where: [Order.is_valid_sale]
+    description: Items on valid sales
+  avg_review_score:
+    object: Review
+    agg: avg
+    expr: "{score}"
+    unit: stars
+    description: Average review score
+  reviews:
+    object: Review
+    agg: count
+    description: Number of reviews
+  negative_reviews:
+    object: Review
+    agg: count
+    where: [Review.is_negative]
+    description: Number of reviews scoring 1 or 2
+  customers:
+    object: Customer
+    agg: count
+    description: Number of different people who ordered
+  repeat_customer_rate:
+    object: Customer
+    agg: rate
+    numerator: Customer.is_repeat
+    unit: fraction
+    description: Share of customers who ordered more than once
+  sellers:
+    object: Seller
+    agg: count
+    description: Number of sellers
+  payment_total:
+    object: Payment
+    agg: sum
+    expr: "{amount}"
+    unit: BRL
+    description: Total paid, including freight
+
+actions:
+  flag_seller:
+    description: Put a seller on the watch list for poor delivery.
+    target: {object: Seller, param: seller_id}
+    params:
+      seller_id: {type: string}
+      reason: {type: string, min_length: 10, max_length: 300}
+    requires: [Seller.is_at_risk]
+    once_per_target: true
+    approver_roles: [operations_manager]
+  issue_voucher:
+    description: Give a customer an apology voucher for a late order.
+    target: {object: Order, param: order_id}
+    params:
+      order_id: {type: string}
+      amount: {type: number, min: 1, max: 50, description: In BRL}
+      reason: {type: string, min_length: 10, max_length: 300}
+    requires: [Order.is_late]
+    once_per_target: true
+    approver_roles: [support_lead, operations_manager]
+  escalate_order:
+    description: Ask the logistics team to chase an overdue order.
+    target: {object: Order, param: order_id}
+    params:
+      order_id: {type: string}
+      reason: {type: string, min_length: 10, max_length: 300}
+    requires: [Order.is_overdue]
+    once_per_target: true
+    approver_roles: [support_lead, operations_manager]

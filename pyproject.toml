@@ -1,0 +1,27 @@
+[project]
+name = "ontology-agent"
+version = "0.1.0"
+description = "An AI agent that queries and acts on a business only through its ontology"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "ollama>=0.5",
+    "pandas>=2.2",
+    "pydantic>=2.8",
+    "pyyaml>=6.0",
+    "sqlglot>=25",
+    "streamlit>=1.40",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
