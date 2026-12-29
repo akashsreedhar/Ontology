@@ -8,6 +8,7 @@
 raw       the tables and a SQL tool
 glossary  the same, plus the ontology's definitions written as text
 ontology  the ontology's tools, with no SQL
+app       the same, plus the tool for proposing actions, exactly as the app runs it
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from ontology_agent.query import Engine
 
 HERE = Path(__file__).parent
 ARMS = ["raw", "glossary", "ontology"]
+ALL_ARMS = [*ARMS, "app"]
 GROUPS = ["simple", "definition", "joined", "outside"]
 
 
@@ -78,6 +80,7 @@ def ask_all(onto, con, name: str, folder: Path, arms: list[str]) -> None:
         "raw": SqlTools(con),
         "glossary": SqlTools(con, glossary(onto)),
         "ontology": OntologyTools(onto, Engine(onto, con)),
+        "app": OntologyTools(onto, Engine(onto, con), ActionGate(onto, Engine(onto, con), ":memory:")),
     }
     done = {(row["arm"], row["id"]) for row in load(answers) if row["model"] == MODEL}
     for arm in arms:
@@ -174,7 +177,7 @@ def report(name: str, folder: Path) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("questions", choices=sorted(path.stem for path in (HERE / "questions").glob("*.yaml")))
-    parser.add_argument("--arm", action="append", choices=ARMS, help="only this setup (can be repeated)")
+    parser.add_argument("--arm", action="append", choices=ALL_ARMS, help="only this setup (can be repeated)")
     parser.add_argument("--attacks", action="store_true")
     parser.add_argument("--report", action="store_true")
     options = parser.parse_args()

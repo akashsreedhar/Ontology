@@ -175,10 +175,9 @@ class OntologyTools:
                 args["params"] = self._numbers(args["action"], args.get("params", {}))
                 return Step(name, args, self.gate.propose(args["action"], args["params"]))
             return Step(name, args, {"error": f"There is no tool '{name}'"})
-        except ValidationError as error:
-            return Step(name, args, {"error": describe(error)})
-        except (QueryError, duckdb.Error) as error:
-            return Step(name, args, {"error": str(error)})
+        except (ValidationError, QueryError, duckdb.Error) as error:
+            reason = describe(error) if isinstance(error, ValidationError) else str(error)
+            return Step(name, args, {"error": reason, "next": "Correct the request and call the tool again."})
 
     def _sort_filters(self, args: dict[str, Any]) -> dict[str, Any]:
         """Split the model's single list of filters into the kinds the compiler knows.
@@ -191,7 +190,7 @@ class OntologyTools:
         for item in args.get("filters", []):
             if not isinstance(item, dict) or "property" not in item or "value" not in item:
                 raise QueryError("Each filter needs a property, an op and a value")
-            ref, op, value = str(item["property"]), item.get("op", "="), item["value"]
+            ref, op, value = self._full_rule_name(str(item["property"])), item.get("op", "="), item["value"]
             metric = ref.rpartition(".")[2]
             if ref in self.o.rules:
                 wanted = str(value).strip().lower()
@@ -204,10 +203,20 @@ class OntologyTools:
                 sorted_["filters"].append({"property": ref, "op": op, "value": value})
         if sorted_["having"] and not args.get("group_by"):
             raise QueryError("A filter on a metric needs group_by, to say which groups it applies to")
+        if not request.get("group_by"):
+            request.pop("sort_by", None)  # a single row has no order
         sort_by, metrics = request.get("sort_by"), request.get("metrics", [])
         if sort_by in self.o.metrics and sort_by not in metrics:
             request["metrics"] = [*metrics, sort_by]  # show what the rows are sorted by
         return {**request, **sorted_}
+
+    def _full_rule_name(self, ref: str) -> str:
+        """Read 'is_late' or 'Seller.is_late' as 'Order.is_late' if only one rule has that name."""
+        if ref in self.o.rules or self._is_property(ref):
+            return ref
+        short = ref.rpartition(".")[2]
+        matches = [rule for rule in self.o.rules if rule.partition(".")[2] == short]
+        return matches[0] if len(matches) == 1 else ref
 
     def _is_property(self, ref: str) -> bool:
         try:

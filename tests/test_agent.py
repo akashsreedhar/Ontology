@@ -149,3 +149,21 @@ def test_sorting_by_another_metric_adds_it_to_the_result(tools):
     rows = tools.call("query_business", args).result["rows"]
     rates = [row["late_rate"] for row in rows]
     assert rates == sorted(rates, reverse=True)
+
+
+@pytest.mark.parametrize("name", ["is_at_risk", "Order.is_at_risk", "Seller.is_at_risk"])
+def test_rule_is_found_by_its_unique_name(tools, name):
+    step = tools.call("query_business", {"metrics": ["sellers"], "filters": [{"property": name, "op": "=", "value": "true"}]})
+    assert step.result["rows"] == [{"sellers": 37}]
+    assert "Seller.is_at_risk" in step.definitions
+
+
+def test_ambiguous_or_unknown_names_are_not_guessed(tools):
+    for name in ("state", "is_tardy"):
+        filters = [{"property": name, "op": "=", "value": "true"}]
+        assert "Unknown property" in tools.call("query_business", {"metrics": ["sellers"], "filters": filters}).result["error"]
+
+
+def test_sorting_a_single_row_is_ignored(tools):
+    step = tools.call("query_business", {"metrics": ["orders"], "sort_by": "Order.is_late"})
+    assert step.result["rows"] == [{"orders": 99441}]
