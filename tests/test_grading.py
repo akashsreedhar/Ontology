@@ -16,6 +16,7 @@ spec.loader.exec_module(run)
         ("average", 4.1, 4.09, "correct"), ("average", 4.3, 4.09, "wrong"),
         ("money", 1000000, 1000300, "correct"), ("money", 1010000, 1000300, "wrong"),
         ("id", " SP ", "SP", "correct"), ("id", "RJ", "SP", "wrong"),
+        ("id", "São Paulo", "sao paulo", "correct"), ("id", "null", "SP", "no answer"),
         ("count", None, 5, "no answer"), ("count", "five", 5, "wrong"), ("count", True, 1, "wrong"),
     ],
 )

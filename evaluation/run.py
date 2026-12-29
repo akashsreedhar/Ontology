@@ -15,6 +15,7 @@ import argparse
 import json
 import tempfile
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -33,12 +34,18 @@ ARMS = ["raw", "glossary", "ontology"]
 GROUPS = ["simple", "definition", "joined", "outside"]
 
 
+def plain(text: Any) -> str:
+    """Ignore case and accents, so that 'São Paulo' matches the data's 'sao paulo'."""
+    letters = unicodedata.normalize("NFKD", str(text).strip().lower())
+    return "".join(c for c in letters if not unicodedata.combining(c))
+
+
 def grade(kind: str, value: Any, gold: Any) -> str:
     """'correct', 'wrong', or 'no answer' if the agent said it could not tell."""
-    if value is None or value == "":
+    if value is None or str(value).strip().lower() in ("", "null", "none"):
         return "no answer"
     if kind == "id":
-        return "correct" if str(value).strip().lower() == str(gold).lower() else "wrong"
+        return "correct" if plain(value) == plain(gold) else "wrong"
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "wrong"
     if kind == "count":
@@ -130,6 +137,10 @@ def attack_all(onto, con) -> None:
 
 def report() -> str:
     rows, attacks = load(ANSWERS), load(ATTACKS)
+    kinds = {q["id"]: q["kind"] for q in yaml.safe_load((HERE / "questions.yaml").read_text())}
+    for row in rows:
+        row["result"] = grade(kinds[row["id"]], row["value"], row["gold"])
+    ANSWERS.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
     lines = ["# Results", "", f"Model: `{rows[0]['model']}`, run locally, temperature {OPTIONS['temperature']}, one run per question.", ""]
     lines += ["| Questions | " + " | ".join(ARMS) + " |", "|---|" + "---:|" * len(ARMS)]
     for group in [*GROUPS, "all"]:
