@@ -90,3 +90,12 @@ def test_baseline_can_be_given_the_same_definitions(onto, con):
     assert plain.call("run_sql", {"sql": "SELECT count(*) AS n FROM orders"}).result["rows"] == [{"n": 99441}]
     assert "promised day is on time" not in plain.system
     assert "promised day is on time" in informed.system
+
+
+@pytest.mark.parametrize(("amount", "expected"), [("500", "above the maximum"), ("nan", "a number"), ("lots", "a number")])
+def test_numbers_sent_as_text_are_still_checked(tools, amount, expected):
+    late = tools.engine.query({"metrics": ["orders"], "group_by": ["Order.order_id"], "rules": ["Order.is_late"], "limit": 1})
+    params = {"order_id": late.rows[0][0], "amount": amount, "reason": "Arrived long after the promise"}
+    assert expected in tools.call("propose_action", {"action": "issue_voucher", "params": params}).result["reason"]
+    ok = tools.call("propose_action", {"action": "issue_voucher", "params": {**params, "amount": "20"}})
+    assert ok.result["status"] == "pending_approval"

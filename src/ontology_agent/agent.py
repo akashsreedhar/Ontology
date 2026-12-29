@@ -176,10 +176,25 @@ class OntologyTools:
             if name == "get_object":
                 return Step(name, args, self._get(str(args.get("object")), str(args.get("id"))))
             if name == "propose_action" and self.gate:
-                return Step(name, args, self.gate.propose(str(args.get("action")), args.get("params", {})))
+                args["action"] = str(args.get("action"))
+                args["params"] = self._numbers(args["action"], args.get("params", {}))
+                return Step(name, args, self.gate.propose(args["action"], args["params"]))
             return Step(name, args, {"error": f"There is no tool '{name}'"})
         except (QueryError, duckdb.Error) as error:
             return Step(name, args, {"error": str(error)})
+
+    def _numbers(self, action: str, params: Any) -> Any:
+        """Read "20" as 20 where the ontology expects a number. The gate still checks the value."""
+        if action not in self.o.actions or not isinstance(params, dict):
+            return params
+        fixed = dict(params)
+        for name, spec in self.o.actions[action].params.items():
+            if spec.type == "number" and isinstance(fixed.get(name), str):
+                try:
+                    fixed[name] = float(fixed[name])
+                except ValueError:
+                    pass
+        return fixed
 
     def _get(self, obj: str, key: str) -> dict[str, Any]:
         found = self.engine.get(obj, key)
