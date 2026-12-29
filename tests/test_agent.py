@@ -99,3 +99,53 @@ def test_numbers_sent_as_text_are_still_checked(tools, amount, expected):
     assert expected in tools.call("propose_action", {"action": "issue_voucher", "params": params}).result["reason"]
     ok = tools.call("propose_action", {"action": "issue_voucher", "params": {**params, "amount": "20"}})
     assert ok.result["status"] == "pending_approval"
+
+
+def test_one_filter_list_covers_properties_rules_and_metrics(tools):
+    filters = [
+        {"property": "Order.state", "op": "!=", "value": "SP"},
+        {"property": "Order.is_late", "op": "=", "value": "true"},
+        {"property": "Order.delivered_orders", "op": ">=", "value": "100"},
+    ]
+    step = tools.call("query_business", {"metrics": ["orders"], "group_by": ["Order.state"], "filters": filters, "limit": 50})
+    direct = tools.engine.query({
+        "metrics": ["orders"], "group_by": ["Order.state"], "rules": ["Order.is_late"], "limit": 50,
+        "filters": filters[:1], "having": [{"metric": "delivered_orders", "op": ">=", "value": 100}],
+    })
+    assert step.result["rows"] == direct.records() != []
+
+
+def test_a_rule_and_its_opposite_cover_everything(tools):
+    def count(*filters):
+        return tools.call("query_business", {"metrics": ["orders"], "filters": list(filters)}).result["rows"][0]["orders"]
+
+    late = count({"property": "Order.is_late", "op": "=", "value": True})
+    not_late = count({"property": "Order.is_late", "op": "=", "value": "false"})
+    assert late == count({"property": "Order.is_late", "op": "!=", "value": "false"})
+    assert late + not_late == count()
+
+
+@pytest.mark.parametrize(
+    ("filters", "message"),
+    [
+        ([{"property": "Order.is_late", "op": ">", "value": "3"}], "= true or = false"),
+        ([{"property": "delivered_orders", "op": ">", "value": "3"}], "needs group_by"),
+        (["Order.is_late"], "Each filter needs"),
+        ([{"property": "Order.state", "op": "like", "value": "S"}], "filters.0.op"),
+    ],
+)
+def test_unusable_filters_are_explained(tools, filters, message):
+    assert message in tools.call("query_business", {"metrics": ["orders"], "filters": filters}).result["error"]
+
+
+def test_model_is_told_when_rows_are_cut_off(tools):
+    args = {"metrics": ["orders"], "group_by": ["Order.state"]}
+    assert "first 10 rows" in tools.call("query_business", args).result["note"]
+    assert "note" not in tools.call("query_business", {**args, "limit": 50}).result
+
+
+def test_sorting_by_another_metric_adds_it_to_the_result(tools):
+    args = {"metrics": ["orders"], "group_by": ["Order.state"], "sort_by": "late_rate"}
+    rows = tools.call("query_business", args).result["rows"]
+    rates = [row["late_rate"] for row in rows]
+    assert rates == sorted(rates, reverse=True)

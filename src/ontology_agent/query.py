@@ -39,6 +39,7 @@ class Query(BaseModel):
     group_by: list[str] = Field(default=[], max_length=3)
     filters: list[Filter] = []
     rules: list[str] = []
+    not_rules: list[str] = []
     having: list[Threshold] = []
     sort_by: str | None = None
     order: Literal["desc", "asc"] = "desc"
@@ -144,9 +145,10 @@ class Compiler:
 
         rules = [*metric.where, *query.rules]
         conditions = [self._rule(ref, params) for ref in rules]
+        conditions += [f"NOT coalesce({self._rule(ref, params)}, false)" for ref in query.not_rules]
         conditions += [self._filter(item, params) for item in query.filters]
 
-        refs = [*query.group_by, *rules, *(f.property for f in query.filters)]
+        refs = [*query.group_by, *rules, *query.not_rules, *(f.property for f in query.filters)]
         joins = self._joins(home, {ref.partition(".")[0] for ref in refs})
         where = f"\nWHERE {' AND '.join(conditions)}" if conditions else ""
         names = "".join(f"g{i}, " for i in range(len(groups)))
@@ -197,7 +199,7 @@ class Compiler:
         for ref in query.group_by:
             if self.o.property(ref)[2].untrusted:
                 raise QueryError(f"{ref} is free text and cannot be grouped. Read one object with get_object")
-        for ref in query.rules:
+        for ref in [*query.rules, *query.not_rules]:
             if ref not in self.o.rules:
                 raise QueryError(f"Unknown rule '{ref}'. Choose from: {', '.join(self.o.rules)}")
         if query.sort_by and query.sort_by not in [*query.metrics, *query.group_by]:
@@ -266,6 +268,8 @@ class Engine:
                 found[ref] = self.o.rules[ref].description.strip()
         for ref in query.rules:
             found[ref] = self.o.rules[ref].description.strip()
+        for ref in query.not_rules:
+            found[f"not {ref}"] = f"Leaves these out: {self.o.rules[ref].description.strip()}"
         return found
 
 
