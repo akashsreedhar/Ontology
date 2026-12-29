@@ -146,7 +146,12 @@ class Compiler:
         rules = [*metric.where, *query.rules]
         conditions = [self._rule(ref, params) for ref in rules]
         conditions += [f"NOT coalesce({self._rule(ref, params)}, false)" for ref in query.not_rules]
-        conditions += [self._filter(item, params) for item in query.filters]
+        # One property cannot equal two values at once, so "= SP" and "= RJ" means either.
+        choices: dict[str, list[Filter]] = {}
+        for item in query.filters:
+            choices.setdefault(item.property if item.op == "=" else f"{item}", []).append(item)
+        for items in choices.values():
+            conditions.append(f"({' OR '.join(self._filter(item, params) for item in items)})")
 
         refs = [*query.group_by, *rules, *query.not_rules, *(f.property for f in query.filters)]
         joins = self._joins(home, {ref.partition(".")[0] for ref in refs})

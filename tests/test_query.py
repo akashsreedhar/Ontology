@@ -130,3 +130,13 @@ def test_get_reports_rules_for_one_object(engine):
     found = engine.get("Seller", seller.rows[0][0])
     assert found["rules"] == {"Seller.is_at_risk": True}
     assert engine.get("Seller", "nobody") is None
+
+
+def test_two_values_for_one_property_mean_either(engine):
+    def orders(*states):
+        # A second property in between checks that values stay with their own filter.
+        filters = [{"property": "Order.state", "value": state} for state in states]
+        filters.insert(1, {"property": "Order.purchase_year", "value": 2018})
+        return value(engine, "orders", filters=filters)
+
+    assert orders("SP", "RJ") == orders("SP") + orders("RJ") > 0
