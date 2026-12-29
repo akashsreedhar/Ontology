@@ -15,7 +15,7 @@ from ontology_agent.actions import ActionGate, Blocked
 from ontology_agent.agent import MODEL, Agent, OntologyTools, Step
 from ontology_agent.query import Engine
 
-REPORT = Path(__file__).parent / "evaluation" / "results" / "round1" / "report.md"
+RESULTS = Path(__file__).parent / "evaluation" / "results"
 EXAMPLES = [
     "What percentage of delivered orders arrived late?",
     "Which product category brings in the most revenue?",
@@ -171,6 +171,22 @@ def ontology_page(onto: ontology.Ontology) -> None:
     )
 
 
+def evaluation_page() -> None:
+    st.write(
+        "The same model answers the same questions in three setups: with a SQL tool (raw), with the SQL tool "
+        "and the definitions as text (glossary), and with the ontology's tools (ontology)."
+    )
+    notes = {
+        "round2": "Round 2: new questions, written before the agent was improved",
+        "round1": "Round 1: the first version of the agent",
+    }
+    for column, (name, note) in zip(st.columns(2), notes.items()):
+        report = RESULTS / name / "report.md"
+        with column:
+            st.subheader(note)
+            st.markdown(report.read_text().partition("\n")[2] if report.exists() else "Not run yet.")
+
+
 def main() -> None:
     st.title("Ontology Agent")
     st.caption(f"Answers and acts only through the business model. Local model: {MODEL}. Data: Olist, 2016 to 2018.")
@@ -187,7 +203,7 @@ def main() -> None:
     with model:
         ontology_page(onto)
     with evaluation:
-        st.markdown(REPORT.read_text() if REPORT.exists() else "Run `python evaluation/run.py` to create the report.")
+        evaluation_page()
 
 
 main()

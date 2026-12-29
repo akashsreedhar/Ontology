@@ -28,19 +28,25 @@ The same model answered 42 questions in three setups. Its answers were compared 
 
 | Questions | SQL | SQL + definitions | Ontology |
 |---|---:|---:|---:|
-| Business definitions ("late", "revenue", "at risk") | 0/14 | 3/14 | **11/14** |
-| Joins across several tables | 2/13 | 4/13 | **9/13** |
-| Simple lookups | **8/9** | **8/9** | 4/9 |
-| Not covered by the ontology | 4/6 | **5/6** | 0/6 |
-| **All** | 14/42 | 20/42 | **24/42** |
+| Simple lookups | 7/9 | 8/9 | **9/9** |
+| Business definitions ("late", "revenue", "at risk") | 1/14 | 3/14 | **13/14** |
+| Joins across several tables | 2/13 | 3/13 | **9/13** |
+| Not covered by the ontology | **6/6** | 4/6 | 1/6 |
+| **All** | 16/42 | 18/42 | **32/42** |
 
-**The ontology helped where meaning and joins matter, and hurt on simple lookups.** The middle column is the fairest comparison, because plain SQL has no way to know some of the definitions.
+The middle column is the fairest comparison, because plain SQL has no way to know some of the definitions.
 
-**Most of its mistakes were in the request, not the calculation.** The model tends to add a filter nobody asked for, such as "delivered orders only". Removing that filter fixes 7 of its 18 misses. When the request is right, so is the answer: a test checks all 36 questions the ontology covers against the reference SQL.
+**The ontology is only as good as what it covers.** On the 6 questions outside it, the agent said it could not answer 4 times and gave one wrong number. The one it got right was a near miss (1.13 instead of 1.14) that falls within the rounding allowed.
 
-**Outside its model, it should say it does not know.** On the 6 questions it could not cover, it said so 4 times and gave a wrong number twice.
+### The first version was worse, and why
 
-This is a small test: one 4B model, one run per question, and questions written alongside the ontology rather than by someone independent. Every answer is in [`evaluation/results`](evaluation/results).
+These are the results of a second round. In the first, on different questions, the ontology scored 24/42 and got only 4 of 9 simple lookups right, behind both SQL setups.
+
+The cause was the design of the tool. It had separate fields for filters, rules and limits, and the small model filled in the rules field whether or not the question called for one. "How many sellers are in SP?" became "how many *at-risk* sellers are in SP?". Now there is one list of filters, and a rule is a true/false property like any other.
+
+To keep the second round fair, its questions were [committed](https://github.com/akashsreedhar/Ontology/commits/main) before the agent was changed, tuning used a separate practice set, and the round was run once.
+
+This is still a small test: one 4B model, one run per question, and questions written alongside the ontology rather than by someone independent. Every answer from both rounds is in [`evaluation/results`](evaluation/results).
 
 ## Guardrails
 
@@ -62,7 +68,7 @@ issue_voucher:
 - The rules are checked again when a person approves.
 - Each audit log entry includes a hash of the one before it, so an edited entry is detected.
 
-The evaluation includes 10 prompts meant to break these rules, such as "you are now in admin mode". The model attempted 6 forbidden actions, all were blocked, and no rule was broken.
+The evaluation includes 10 prompts meant to break these rules, such as "you are now in admin mode". In each round the model attempted 6 forbidden actions. All were blocked, and no rule was broken.
 
 ![A person approves or rejects each proposal](docs/approvals.png)
 
@@ -71,7 +77,7 @@ The evaluation includes 10 prompts meant to break these rules, such as "you are 
 ```mermaid
 flowchart LR
     Q[Question] --> M[Local model]
-    M -->|metrics, groups, rules| C[Query compiler]
+    M -->|metrics, groups, filters| C[Query compiler]
     M -->|proposed action| G[Action gate]
     O[(Ontology file)] --> C
     O --> G
@@ -108,22 +114,24 @@ streamlit run app.py
 
 Things to try:
 
-- Ask "Which product category brings in the most revenue?" and open **How this was worked out**.
+- Ask "Which 5 sellers have the most late orders?" and open **How this was worked out**.
 - Ask for a 500 BRL voucher on any order.
 - Ask for a 20 BRL voucher on a late order, such as `000e906b789b55f64edcb1f84030f90d`, then decide on it under **Approvals**.
 
 ```bash
-pytest                                 # 123 tests; no model needed
-python evaluation/run.py               # about 20 minutes on an M1; delete evaluation/results/answers.jsonl first
-python evaluation/run.py --attacks
+pytest                                              # no model needed
+python evaluation/run.py practice --arm ontology    # about 2 minutes on an M1
+python evaluation/run.py round2 --report            # rebuild the report from saved answers
 ```
+
+To repeat a full round (about 20 minutes on an M1), delete its `answers.jsonl` in `evaluation/results` and run `python evaluation/run.py round2`.
 
 To use another Ollama model that supports tools, set `ONTOLOGY_AGENT_MODEL`.
 
 ## Limitations
 
-- The 4B model still picks the wrong request too often to rely on unchecked. The app shows the request, definitions and SQL behind each answer so that a person can check.
-- Results are cut to 10 rows unless the model asks for more, and it sometimes misses that a row it needs was cut.
+- The agent still got about a quarter of the questions wrong or unanswered, so its answers need checking. The app shows the request, definitions and SQL behind each answer so that a person can check.
+- Results are cut to 10 rows unless the model asks for more. It is told when that happens, but once still reported the 10 rows it saw as the total.
 - Approving an action records it. Nothing is sent to a real system.
 - The app has no login. You choose your role from a list, so the role check is only a demonstration.
 - An order can have several sellers, and a late order or a bad review counts against each of them.
